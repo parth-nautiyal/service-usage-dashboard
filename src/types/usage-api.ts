@@ -23,6 +23,7 @@ export type UsageApiResponse = {
   data: UsageRecord[];
   quarantinedRecords: UsageRecord[];
   services: readonly ServiceName[];
+  dateRange: { start: string; end: string } | null;
   summary: UsageSummary;
   serviceSummaries: ServiceSummary[];
   dataQuality: DataQualityIssue[];

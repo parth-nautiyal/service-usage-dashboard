@@ -11,6 +11,7 @@ describe("GET /api/usage", () => {
     expect(body.data).toHaveLength(239);
     expect(body.quarantinedRecords).toHaveLength(1);
     expect(body.services).toHaveLength(8);
+    expect(body.dateRange).toEqual({ start: "2026-10-01", end: "2026-10-30" });
     expect(body.summary).toMatchObject({
       totalRequests: 44_229_319,
       totalErrors: 167_518,

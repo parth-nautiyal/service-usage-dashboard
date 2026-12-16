@@ -29,6 +29,7 @@ export function GET(request: Request): Response {
     data,
     quarantinedRecords: USAGE_DATA.quarantinedRecords,
     services: SERVICES,
+    dateRange: USAGE_DATA.dateRange,
     summary: summarizeUsage(data),
     serviceSummaries: summarizeByService(data),
     dataQuality: USAGE_DATA.issues,
