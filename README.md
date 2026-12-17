@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Service Usage Dashboard
 
-## Getting Started
+A small full-stack dashboard for an operations lead to review 30 days of usage, reliability, latency, and validated cost across eight services.
 
-First, run the development server:
+## Run locally
+
+Requires Node.js 20 or later and npm.
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000). The API is served by the same Next.js app; no database or separate backend process is required.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Dashboard
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The page includes:
 
-## Learn More
+- Total requests, weighted error rate, and validated cost for the selected service or all services.
+- A service filter that updates the summary, latency chart, and service table.
+- A chart of each service's latest p95 latency observation.
+- A service health table and dataset-wide data-quality notes.
+- Loading, error, and empty states with responsive and keyboard-accessible controls.
 
-To learn more about Next.js, take a look at the following resources:
+The dashboard uses Next.js App Router, TypeScript, Tailwind CSS, Recharts, and Lucide React.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## API
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+`GET /api/usage` returns normalized records, service options, summary metrics, per-service summaries, data-quality issues, and records held out for review.
 
-## Deploy on Vercel
+```text
+GET /api/usage?service=search
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The `service` filter is case-insensitive. An unsupported service returns `400` with an `INVALID_SERVICE_FILTER` error. The response summary is recalculated for the selected service.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Data handling
+
+The source file is preserved at [`src/data/service-usage.json`](src/data/service-usage.json). The cleaning and validation logic lives in [`src/lib/usage-data.ts`](src/lib/usage-data.ts); calculations are in [`src/lib/usage-metrics.ts`](src/lib/usage-metrics.ts).
+
+The source contains 241 rows. The normalization layer makes these decisions:
+
+- Removes one exact duplicate `payments-api` row from October 12.
+- Normalizes service-name casing. On October 19, a differently valued `Payments-API` row conflicts with the canonical `payments-api` row and resembles a missing `web-gateway` row. It is held out for review instead of being reassigned. The missing `web-gateway` service-day is also reported.
+- Preserves the two `null` p95 values and reports them as unavailable; it does not invent latency values.
+- Preserves the negative `search` cost (`-$130.28`) and flags it for review. Validated cost totals exclude that record until its meaning is confirmed.
+- Rejects invalid records and reports missing service-day coverage.
+
+The result contains 239 records for service-level metrics and one quarantined conflicting record. Aggregate error rate is total errors divided by total requests; it is `null` when there are no requests. Cost is summed from validated records only. Daily p95 values are not averaged: summaries and the chart use the latest individual observation, including `N/A` when the latest observation is missing.
+
+## Project structure
+
+- `src/app/` — dashboard page and API Route Handler.
+- `src/components/dashboard/` — dashboard cards, chart, table, and data-quality panel.
+- `src/data/` — original JSON dataset.
+- `src/lib/` — runtime validation, normalization, formatting, and metric calculations.
+- `src/types/` — API response types.
+- `tests/` — Vitest tests for data handling, metrics, and API behavior.
+
+## Quality checks
+
+```bash
+npm run lint
+npm run typecheck
+npm run test
+npm run format:check
+npm run build
+```
+
+`npm run format` applies Prettier formatting. If the default Turbopack production build is blocked by the local environment, the bundled Webpack build can be checked with `npm run build -- --webpack`.
+
+## Tests
+
+The Vitest suite covers duplicate removal, conflicting labels, missing latency, negative cost, invalid and empty input, zero requests, weighted error-rate calculation, latest p95 handling, and API filtering/error responses.
+
+## Assumptions and next improvement
+
+There are no supplied service-level objectives, so the dashboard shows measurements without assigning pass/fail health statuses. The next improvement would be to confirm the October 19 label and negative-cost meaning with the data owner, then add an explicit week-over-week degradation insight.
