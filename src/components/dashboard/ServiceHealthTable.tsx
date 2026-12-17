@@ -1,3 +1,6 @@
+"use client";
+
+import { useState } from "react";
 import type { ServiceSummary } from "@/types/usage-api";
 import { formatCurrency, formatNumber, formatPercent, formatServiceName } from "@/lib/formatters";
 
@@ -6,7 +9,13 @@ type ServiceHealthTableProps = {
 };
 
 export default function ServiceHealthTable({ summaries }: ServiceHealthTableProps) {
-  const sortedSummaries = [...summaries].sort((a, b) => b.totalRequests - a.totalRequests);
+  const [search, setSearch] = useState("");
+  const normalizedSearch = search.trim().toLowerCase();
+  const sortedSummaries = [...summaries]
+    .filter((summary) =>
+      formatServiceName(summary.service).toLowerCase().includes(normalizedSearch),
+    )
+    .sort((a, b) => b.totalRequests - a.totalRequests);
 
   return (
     <section
@@ -23,12 +32,27 @@ export default function ServiceHealthTable({ summaries }: ServiceHealthTableProp
             Compare traffic, reliability, latest latency, and validated spend.
           </p>
         </div>
-        <span className="text-xs font-medium text-slate-400">Sorted by request volume</span>
+        <div className="flex flex-col gap-2 sm:items-end">
+          <label htmlFor="service-search" className="text-xs font-medium text-slate-500">
+            Search services
+          </label>
+          <input
+            id="service-search"
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search by name"
+            className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400 focus:border-blue-500 focus:ring-4 focus:ring-blue-100 sm:w-56"
+          />
+          <span className="text-xs font-medium text-slate-400">Sorted by request volume</span>
+        </div>
       </div>
 
       {sortedSummaries.length === 0 ? (
         <div className="border-t border-slate-100 px-6 py-12 text-center text-sm text-slate-500">
-          No services match this selection.
+          {normalizedSearch
+            ? "No services match your search."
+            : "No services match this selection."}
         </div>
       ) : (
         <div className="overflow-x-auto">

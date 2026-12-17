@@ -1,38 +1,37 @@
 import { SERVICES, USAGE_DATA } from "@/lib/usage-data";
+import { getSearchTrendInsight } from "@/lib/usage-insights";
 import { summarizeByService, summarizeUsage } from "@/lib/usage-metrics";
+import { parseUsageQuery } from "@/lib/usage-query";
 import type { ApiErrorResponse, UsageApiResponse } from "@/types/usage-api";
 
 export function GET(request: Request): Response {
-  const requestedService = new URL(request.url).searchParams.get("service");
-  let serviceFilter: (typeof SERVICES)[number] | undefined;
+  const queryResult = parseUsageQuery(new URL(request.url).searchParams, USAGE_DATA.dateRange);
 
-  if (requestedService !== null) {
-    const normalized = requestedService.trim().toLowerCase();
-    serviceFilter = SERVICES.find((service) => service === normalized);
-
-    if (!serviceFilter) {
-      const body: ApiErrorResponse = {
-        error: {
-          code: "INVALID_SERVICE_FILTER",
-          message: `service must be one of: ${SERVICES.join(", ")}.`,
-        },
-      };
-      return Response.json(body, { status: 400 });
-    }
+  if (!queryResult.ok) {
+    const body: ApiErrorResponse = {
+      error: { code: queryResult.code, message: queryResult.message },
+    };
+    return Response.json(body, { status: 400 });
   }
 
-  const data = serviceFilter
-    ? USAGE_DATA.records.filter((record) => record.service === serviceFilter)
-    : USAGE_DATA.records;
+  const { service, dateRange } = queryResult.query;
+  const data = USAGE_DATA.records.filter(
+    (record) =>
+      (!service || record.service === service) &&
+      record.date >= dateRange.start &&
+      record.date <= dateRange.end,
+  );
 
   const body: UsageApiResponse = {
     data,
     quarantinedRecords: USAGE_DATA.quarantinedRecords,
     services: SERVICES,
-    dateRange: USAGE_DATA.dateRange,
+    dateRange: data.length > 0 ? dateRange : null,
+    availableDateRange: USAGE_DATA.dateRange,
     summary: summarizeUsage(data),
     serviceSummaries: summarizeByService(data),
     dataQuality: USAGE_DATA.issues,
+    insight: getSearchTrendInsight(USAGE_DATA.records),
   };
 
   return Response.json(body);

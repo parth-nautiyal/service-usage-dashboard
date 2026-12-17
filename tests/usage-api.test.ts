@@ -12,6 +12,8 @@ describe("GET /api/usage", () => {
     expect(body.quarantinedRecords).toHaveLength(1);
     expect(body.services).toHaveLength(8);
     expect(body.dateRange).toEqual({ start: "2026-10-01", end: "2026-10-30" });
+    expect(body.availableDateRange).toEqual({ start: "2026-10-01", end: "2026-10-30" });
+    expect(body.insight).toMatchObject({ kind: "search-degradation", service: "search" });
     expect(body.summary).toMatchObject({
       totalRequests: 44_229_319,
       totalErrors: 167_518,
@@ -34,11 +36,41 @@ describe("GET /api/usage", () => {
     expect(body.summary.totalRequests).toBe(6_930_654);
   });
 
+  it("filters by a date range and combines it with the service filter", async () => {
+    const response = GET(
+      new Request(
+        "http://localhost/api/usage?service=search&startDate=2026-10-24&endDate=2026-10-30",
+      ),
+    );
+    const body = (await response.json()) as UsageApiResponse;
+
+    expect(response.status).toBe(200);
+    expect(body.data).toHaveLength(7);
+    expect(
+      body.data.every(({ date, service }) => date >= "2026-10-24" && service === "search"),
+    ).toBe(true);
+    expect(body.dateRange).toEqual({ start: "2026-10-24", end: "2026-10-30" });
+    expect(body.summary.errorRatePercent).toBeCloseTo(
+      (body.summary.totalErrors / body.summary.totalRequests) * 100,
+    );
+    expect(body.insight).not.toBeNull();
+  });
+
   it("returns a clear 400 response for an unsupported service", async () => {
     const response = GET(new Request("http://localhost/api/usage?service=unknown"));
     const body = (await response.json()) as ApiErrorResponse;
 
     expect(response.status).toBe(400);
     expect(body.error.code).toBe("INVALID_SERVICE_FILTER");
+  });
+
+  it("returns a clear 400 response for an invalid date range", async () => {
+    const response = GET(
+      new Request("http://localhost/api/usage?startDate=2026-10-20&endDate=2026-10-10"),
+    );
+    const body = (await response.json()) as ApiErrorResponse;
+
+    expect(response.status).toBe(400);
+    expect(body.error.code).toBe("INVALID_DATE_RANGE");
   });
 });

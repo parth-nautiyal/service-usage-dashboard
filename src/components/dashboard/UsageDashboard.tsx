@@ -7,12 +7,14 @@ import {
   Boxes,
   CircleDollarSign,
   LayoutDashboard,
+  LoaderCircle,
   RefreshCw,
   Server,
 } from "lucide-react";
 import DataQualityPanel from "@/components/dashboard/DataQualityPanel";
 import LatestLatencyChart from "@/components/dashboard/LatestLatencyChart";
 import MetricCard from "@/components/dashboard/MetricCard";
+import SearchTrendInsightPanel from "@/components/dashboard/SearchTrendInsightPanel";
 import ServiceHealthTable from "@/components/dashboard/ServiceHealthTable";
 import {
   formatCompactNumber,
@@ -25,9 +27,30 @@ import type { ServiceName } from "@/lib/usage-data";
 import type { UsageApiResponse } from "@/types/usage-api";
 
 type ServiceFilter = ServiceName | "all";
+type DateRange = { start: string; end: string };
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isDateRange(value: unknown): boolean {
+  return isObject(value) && typeof value.start === "string" && typeof value.end === "string";
+}
+
+function isSearchTrendInsight(value: unknown): boolean {
+  if (value === null) return true;
+  if (!isObject(value) || value.kind !== "search-degradation" || value.service !== "search") {
+    return false;
+  }
+  return [value.previousWeek, value.recentWeek].every(
+    (window) =>
+      isObject(window) &&
+      typeof window.startDate === "string" &&
+      typeof window.endDate === "string" &&
+      typeof window.errorRatePercent === "number" &&
+      typeof window.latencyDate === "string" &&
+      typeof window.p95Ms === "number",
+  );
 }
 
 function isUsageApiResponse(value: unknown): value is UsageApiResponse {
@@ -38,6 +61,9 @@ function isUsageApiResponse(value: unknown): value is UsageApiResponse {
     Array.isArray(value.services) &&
     Array.isArray(value.serviceSummaries) &&
     Array.isArray(value.dataQuality) &&
+    (value.dateRange === null || isDateRange(value.dateRange)) &&
+    (value.availableDateRange === null || isDateRange(value.availableDateRange)) &&
+    isSearchTrendInsight(value.insight) &&
     typeof value.summary.totalRequests === "number" &&
     typeof value.summary.totalErrors === "number" &&
     (typeof value.summary.errorRatePercent === "number" ||
@@ -75,6 +101,9 @@ function LoadingState() {
 
 export default function UsageDashboard() {
   const [selectedService, setSelectedService] = useState<ServiceFilter>("all");
+  const [appliedDateRange, setAppliedDateRange] = useState<DateRange | null>(null);
+  const [draftDateRange, setDraftDateRange] = useState<DateRange | null>(null);
+  const [dateRangeError, setDateRangeError] = useState<string | null>(null);
   const [dashboardData, setDashboardData] = useState<UsageApiResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -86,10 +115,14 @@ export default function UsageDashboard() {
     async function loadDashboard() {
       setIsLoading(true);
       setError(null);
-      setDashboardData(null);
 
-      const query =
-        selectedService === "all" ? "" : `?service=${encodeURIComponent(selectedService)}`;
+      const params = new URLSearchParams();
+      if (selectedService !== "all") params.set("service", selectedService);
+      if (appliedDateRange) {
+        params.set("startDate", appliedDateRange.start);
+        params.set("endDate", appliedDateRange.end);
+      }
+      const query = params.size > 0 ? `?${params.toString()}` : "";
       try {
         const response = await fetch(`/api/usage${query}`, {
           signal: controller.signal,
@@ -104,6 +137,7 @@ export default function UsageDashboard() {
           throw new Error("The API returned an unexpected response.");
         }
         setDashboardData(payload);
+        setDraftDateRange((current) => current ?? payload.availableDateRange);
       } catch (requestError) {
         if (controller.signal.aborted) return;
         setError(
@@ -116,7 +150,7 @@ export default function UsageDashboard() {
 
     void loadDashboard();
     return () => controller.abort();
-  }, [selectedService, retryToken]);
+  }, [selectedService, appliedDateRange, retryToken]);
 
   const range = dashboardData?.dateRange
     ? formatDateRange(dashboardData.dateRange.start, dashboardData.dateRange.end)
@@ -217,9 +251,116 @@ export default function UsageDashboard() {
               </div>
             </header>
 
+            <section
+              aria-label="Dashboard filters"
+              className="flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-end sm:justify-between"
+            >
+              <div>
+                <p className="mb-2 text-xs font-semibold text-slate-600">Date range</p>
+                <div className="flex flex-wrap items-end gap-3">
+                  <label className="block text-xs text-slate-500">
+                    From
+                    <input
+                      type="date"
+                      aria-label="Start date"
+                      value={draftDateRange?.start ?? ""}
+                      min={dashboardData?.availableDateRange?.start}
+                      max={dashboardData?.availableDateRange?.end}
+                      onChange={(event) =>
+                        setDraftDateRange((current) => ({
+                          start: event.target.value,
+                          end: current?.end ?? event.target.value,
+                        }))
+                      }
+                      disabled={!dashboardData?.availableDateRange}
+                      className="mt-1 block h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 shadow-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                    />
+                  </label>
+                  <label className="block text-xs text-slate-500">
+                    To
+                    <input
+                      type="date"
+                      aria-label="End date"
+                      value={draftDateRange?.end ?? ""}
+                      min={dashboardData?.availableDateRange?.start}
+                      max={dashboardData?.availableDateRange?.end}
+                      onChange={(event) =>
+                        setDraftDateRange((current) => ({
+                          start: current?.start ?? event.target.value,
+                          end: event.target.value,
+                        }))
+                      }
+                      disabled={!dashboardData?.availableDateRange}
+                      className="mt-1 block h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-800 shadow-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100 disabled:bg-slate-100"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    disabled={!draftDateRange || !dashboardData || isLoading}
+                    onClick={() => {
+                      if (!draftDateRange?.start || !draftDateRange.end) {
+                        setDateRangeError("Choose both a start date and an end date.");
+                        return;
+                      }
+                      if (draftDateRange.start > draftDateRange.end) {
+                        setDateRangeError("The start date must be on or before the end date.");
+                        return;
+                      }
+                      setDateRangeError(null);
+                      setAppliedDateRange(draftDateRange);
+                    }}
+                    className="h-10 rounded-lg bg-blue-700 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                  >
+                    Apply range
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!dashboardData || isLoading || !appliedDateRange}
+                    onClick={() => {
+                      setDateRangeError(null);
+                      setAppliedDateRange(null);
+                      setDraftDateRange(dashboardData?.availableDateRange ?? null);
+                    }}
+                    className="h-10 rounded-lg border border-slate-300 bg-white px-4 text-sm font-medium text-slate-700 transition hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 disabled:cursor-not-allowed disabled:text-slate-400"
+                  >
+                    Reset
+                  </button>
+                </div>
+                {dateRangeError && (
+                  <p className="mt-2 text-xs text-red-700" role="alert">
+                    {dateRangeError}
+                  </p>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">
+                Search insight always uses the full available dataset.
+              </p>
+              {isLoading && dashboardData && (
+                <p
+                  className="flex items-center gap-2 text-xs font-medium text-blue-700"
+                  role="status"
+                >
+                  <LoaderCircle size={15} className="animate-spin" aria-hidden="true" />
+                  Updating dashboard…
+                </p>
+              )}
+              {error && dashboardData && (
+                <div className="flex items-center gap-3 text-xs text-red-700" role="alert">
+                  <span>Couldn&apos;t update the dashboard: {error}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRetryToken((current) => current + 1)}
+                    className="inline-flex items-center gap-1 rounded-md border border-red-300 bg-white px-2 py-1 font-semibold text-red-800 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+                  >
+                    <RefreshCw size={12} aria-hidden="true" /> Retry
+                  </button>
+                </div>
+              )}
+            </section>
+
             {isLoading && !dashboardData ? (
               <LoadingState />
-            ) : error ? (
+            ) : error && !dashboardData ? (
               <section
                 role="alert"
                 className="rounded-2xl border border-red-200 bg-red-50 p-6 text-red-900"
@@ -240,50 +381,50 @@ export default function UsageDashboard() {
                 </div>
               </section>
             ) : dashboardData ? (
-              dashboardData.data.length === 0 ? (
-                <section className="rounded-2xl border border-slate-200 bg-white px-6 py-16 text-center">
-                  <p className="font-semibold text-slate-900">No usage records found</p>
-                  <p className="mt-2 text-sm text-slate-500">Try selecting a different service.</p>
-                </section>
-              ) : (
-                <>
-                  {isLoading && (
-                    <p className="text-xs text-slate-500" role="status" aria-live="polite">
-                      Updating service data…
+              <>
+                <SearchTrendInsightPanel insight={dashboardData.insight} />
+                {dashboardData.data.length === 0 ? (
+                  <section className="rounded-2xl border border-slate-200 bg-white px-6 py-16 text-center">
+                    <p className="font-semibold text-slate-900">No usage records found</p>
+                    <p className="mt-2 text-sm text-slate-500">
+                      Try selecting a different service.
                     </p>
-                  )}
-                  <section aria-label="Usage summary" className="grid gap-4 md:grid-cols-3">
-                    <MetricCard
-                      label="Total requests"
-                      value={formatCompactNumber(dashboardData.summary.totalRequests)}
-                      description={`${dashboardData.data.length} validated daily records`}
-                      icon={Activity}
-                      iconColor="bg-blue-50 text-blue-700"
-                    />
-                    <MetricCard
-                      label="Weighted error rate"
-                      value={formatPercent(dashboardData.summary.errorRatePercent)}
-                      description={`${formatCompactNumber(dashboardData.summary.totalErrors)} errors across the selected records`}
-                      icon={AlertTriangle}
-                      iconColor="bg-rose-50 text-rose-700"
-                    />
-                    <MetricCard
-                      label="Validated cost"
-                      value={formatCurrency(dashboardData.summary.validatedCostUsd)}
-                      description={excludedCostDescription}
-                      icon={CircleDollarSign}
-                      iconColor="bg-emerald-50 text-emerald-700"
-                    />
                   </section>
+                ) : (
+                  <>
+                    <section aria-label="Usage summary" className="grid gap-4 md:grid-cols-3">
+                      <MetricCard
+                        label="Total requests"
+                        value={formatCompactNumber(dashboardData.summary.totalRequests)}
+                        description={`${dashboardData.data.length} validated daily records`}
+                        icon={Activity}
+                        iconColor="bg-blue-50 text-blue-700"
+                      />
+                      <MetricCard
+                        label="Weighted error rate"
+                        value={formatPercent(dashboardData.summary.errorRatePercent)}
+                        description={`${formatCompactNumber(dashboardData.summary.totalErrors)} errors across the selected records`}
+                        icon={AlertTriangle}
+                        iconColor="bg-rose-50 text-rose-700"
+                      />
+                      <MetricCard
+                        label="Validated cost"
+                        value={formatCurrency(dashboardData.summary.validatedCostUsd)}
+                        description={excludedCostDescription}
+                        icon={CircleDollarSign}
+                        iconColor="bg-emerald-50 text-emerald-700"
+                      />
+                    </section>
 
-                  <div className="grid gap-5 xl:grid-cols-[1.55fr_1fr]">
-                    <LatestLatencyChart summaries={dashboardData.serviceSummaries} />
-                    <DataQualityPanel issues={dashboardData.dataQuality} />
-                  </div>
+                    <div className="grid gap-5 xl:grid-cols-[1.55fr_1fr]">
+                      <LatestLatencyChart summaries={dashboardData.serviceSummaries} />
+                      <DataQualityPanel issues={dashboardData.dataQuality} />
+                    </div>
 
-                  <ServiceHealthTable summaries={dashboardData.serviceSummaries} />
-                </>
-              )
+                    <ServiceHealthTable summaries={dashboardData.serviceSummaries} />
+                  </>
+                )}
+              </>
             ) : null}
 
             <footer className="flex flex-col gap-1 border-t border-slate-200 pt-4 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between">
